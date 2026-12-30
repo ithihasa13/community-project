@@ -1,0 +1,81 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isLibrarian() {
+      return signedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'librarian@gmail.com';
+    }
+
+    function isBorrowingCopy() {
+      return signedIn()
+        && resource.data.status == 'Available'
+        && request.resource.data.status == 'Borrowed'
+        && request.resource.data.borrowerEmail == request.auth.token.email
+        && request.resource.data.lastBorrowerEmail == request.auth.token.email
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['status', 'borrowerEmail', 'lastBorrowerEmail', 'dueDate']);
+    }
+
+    function isRequestingReturn() {
+      return signedIn()
+        && resource.data.status == 'Borrowed'
+        && resource.data.borrowerEmail == request.auth.token.email
+        && request.resource.data.status == 'Pending Return'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+    }
+
+    match /books/{bookId} {
+      allow read: if true;
+      allow create: if isLibrarian();
+      allow update: if isLibrarian() || isBorrowingCopy() || isRequestingReturn();
+      allow delete: if isLibrarian();
+    }
+
+    match /donationRequests/{requestId} {
+      allow create: if signedIn()
+        && request.resource.data.donorEmail == request.auth.token.email
+        && request.resource.data.status == 'Pending'
+        && request.resource.data.keys().hasOnly([
+          'title', 'author', 'category', 'condition', 'contact',
+          'donorEmail', 'status', 'createdAt'
+        ]);
+      allow read: if isLibrarian()
+        || (signedIn() && resource.data.donorEmail == request.auth.token.email);
+      allow update, delete: if isLibrarian();
+    }
+
+    match /noticeRequests/{noticeId} {
+      allow read: if resource.data.status == 'Approved'
+        || isLibrarian()
+        || (signedIn() && resource.data.authorEmail == request.auth.token.email);
+      allow create: if signedIn()
+        && request.resource.data.authorEmail == request.auth.token.email
+        && request.resource.data.status == 'Pending';
+      allow update, delete: if isLibrarian();
+    }
+
+    match /waitlist/{entryId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.userEmail == request.auth.token.email
+        && request.resource.data.status == 'Waiting';
+      allow update, delete: if isLibrarian()
+        || (signedIn() && resource.data.userEmail == request.auth.token.email);
+    }
+
+    match /reservations/{reservationId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.userEmail == request.auth.token.email
+        && request.resource.data.status == 'Reserved';
+      allow update, delete: if isLibrarian()
+        || (signedIn() && resource.data.userEmail == request.auth.token.email);
+    }
+  }
+}
